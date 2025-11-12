@@ -1,0 +1,331 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// NextAuth models
+model Account {
+  id                String  @id @default(cuid())
+  userId            String  @map("user_id")
+  type              String
+  provider          String
+  providerAccountId String  @map("provider_account_id")
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique @map("session_token")
+  userId       String   @map("user_id")
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verificationtokens")
+}
+
+// CRM Models
+enum UserRole {
+  ADMIN
+  AGENT
+  VIEWER
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified DateTime? @map("email_verified")
+  image         String?
+  role          UserRole  @default(AGENT)
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+  deletedAt     DateTime? @map("deleted_at")
+
+  // Relations
+  accounts             Account[]
+  sessions             Session[]
+  ownedContacts        Contact[]
+  ownedDeals          Deal[]
+  activities          Activity[]
+  ownedAppointments   Appointment[]
+  createdCompanies    Company[]
+  auditLogs           AuditLog[]
+  createdApiKeys      ApiKey[]
+
+  @@map("users")
+}
+
+model Company {
+  id          String    @id @default(cuid())
+  name        String
+  domain      String?
+  website     String?
+  industry    String?
+  size        String?
+  description String?   @db.Text
+  notes       String?   @db.Text
+  createdById String    @map("created_by_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  // Relations
+  createdBy User      @relation(fields: [createdById], references: [id])
+  contacts  Contact[]
+  deals     Deal[]
+
+  @@index([domain])
+  @@map("companies")
+}
+
+model Contact {
+  id               String    @id @default(cuid())
+  firstName        String    @map("first_name")
+  lastName         String?   @map("last_name")
+  email            String?
+  phone            String?
+  jobTitle         String?   @map("job_title")
+  leadScore        Int?      @default(0) @map("lead_score")
+  leadScoreReasons String[]  @map("lead_score_reasons")
+  tags             String[]
+  notes            String?   @db.Text
+  source           String?   // WEBSITE, REFERRAL, LINKEDIN, etc.
+  companyId        String?   @map("company_id")
+  ownerId          String    @map("owner_id")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  deletedAt        DateTime? @map("deleted_at")
+
+  // Relations
+  company      Company?      @relation(fields: [companyId], references: [id])
+  owner        User          @relation(fields: [ownerId], references: [id])
+  deals        Deal[]
+  activities   Activity[]
+  appointments Appointment[]
+
+  @@index([email])
+  @@index([phone])
+  @@index([ownerId])
+  @@index([leadScore])
+  @@map("contacts")
+}
+
+enum DealStage {
+  LEAD
+  QUALIFIED
+  PROPOSAL
+  NEGOTIATION
+  CLOSED_WON
+  CLOSED_LOST
+}
+
+enum DealStatus {
+  ACTIVE
+  WON
+  LOST
+  ARCHIVED
+}
+
+model Deal {
+  id          String     @id @default(cuid())
+  title       String
+  description String?    @db.Text
+  amount      Decimal?   @db.Decimal(12, 2)
+  currency    String     @default("USD")
+  stage       DealStage  @default(LEAD)
+  status      DealStatus @default(ACTIVE)
+  probability Int?       @default(0) // 0-100
+  closeDate   DateTime?  @map("close_date")
+  companyId   String?    @map("company_id")
+  contactId   String?    @map("contact_id")
+  ownerId     String     @map("owner_id")
+  createdAt   DateTime   @default(now()) @map("created_at")
+  updatedAt   DateTime   @updatedAt @map("updated_at")
+  deletedAt   DateTime?  @map("deleted_at")
+
+  // Relations
+  company    Company?   @relation(fields: [companyId], references: [id])
+  contact    Contact?   @relation(fields: [contactId], references: [id])
+  owner      User       @relation(fields: [ownerId], references: [id])
+  activities Activity[]
+
+  @@index([ownerId])
+  @@index([stage])
+  @@index([status])
+  @@index([closeDate])
+  @@map("deals")
+}
+
+enum ActivityType {
+  NOTE
+  CALL
+  EMAIL
+  MEETING
+  TASK
+  CHAT_TRANSCRIPT
+}
+
+enum ActivityStatus {
+  PENDING
+  COMPLETED
+  CANCELLED
+}
+
+model Activity {
+  id          String         @id @default(cuid())
+  type        ActivityType
+  title       String
+  body        String?        @db.Text
+  status      ActivityStatus @default(PENDING)
+  scheduledAt DateTime?      @map("scheduled_at")
+  completedAt DateTime?      @map("completed_at")
+  dueDate     DateTime?      @map("due_date")
+  priority    String?        @default("NORMAL") // LOW, NORMAL, HIGH, URGENT
+  metadata    Json?          // For storing additional data like chat transcripts, email headers, etc.
+  userId      String         @map("user_id")
+  contactId   String?        @map("contact_id")
+  dealId      String?        @map("deal_id")
+  createdAt   DateTime       @default(now()) @map("created_at")
+  updatedAt   DateTime       @updatedAt @map("updated_at")
+  deletedAt   DateTime?      @map("deleted_at")
+
+  // Relations
+  user    User     @relation(fields: [userId], references: [id])
+  contact Contact? @relation(fields: [contactId], references: [id])
+  deal    Deal?    @relation(fields: [dealId], references: [id])
+
+  @@index([userId])
+  @@index([contactId])
+  @@index([dealId])
+  @@index([type])
+  @@index([status])
+  @@index([scheduledAt])
+  @@index([dueDate])
+  @@map("activities")
+}
+
+enum AppointmentStatus {
+  SCHEDULED
+  CONFIRMED
+  CANCELLED
+  COMPLETED
+  NO_SHOW
+}
+
+enum AppointmentSource {
+  CHATBOT
+  MANUAL
+  API
+}
+
+model Appointment {
+  id              String            @id @default(cuid())
+  title           String
+  description     String?           @db.Text
+  startsAt        DateTime          @map("starts_at")
+  endsAt          DateTime          @map("ends_at")
+  timeZone        String            @default("America/New_York") @map("time_zone")
+  status          AppointmentStatus @default(SCHEDULED)
+  source          AppointmentSource @default(MANUAL)
+  calendarEventId String?           @map("calendar_event_id") // Google Calendar event ID
+  meetingLink     String?           @map("meeting_link")
+  location        String?
+  contactId       String            @map("contact_id")
+  ownerId         String            @map("owner_id")
+  createdAt       DateTime          @default(now()) @map("created_at")
+  updatedAt       DateTime          @updatedAt @map("updated_at")
+  deletedAt       DateTime?         @map("deleted_at")
+
+  // Relations
+  contact Contact @relation(fields: [contactId], references: [id])
+  owner   User    @relation(fields: [ownerId], references: [id])
+
+  @@index([contactId])
+  @@index([ownerId])
+  @@index([startsAt])
+  @@index([status])
+  @@index([source])
+  @@map("appointments")
+}
+
+model AuditLog {
+  id       String    @id @default(cuid())
+  action   String    // CREATE, UPDATE, DELETE, etc.
+  entity   String    // User, Contact, Deal, etc.
+  entityId String    @map("entity_id")
+  changes  Json?     // Before/after changes
+  metadata Json?     // Additional context
+  userId   String?   @map("user_id")
+  ipAddress String?  @map("ip_address")
+  userAgent String?  @map("user_agent")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  // Relations
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([entity])
+  @@index([entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model ApiKey {
+  id          String   @id @default(cuid())
+  name        String
+  keyHash     String   @unique @map("key_hash")
+  scopes      String[] // ["booking", "webhooks", etc.]
+  lastUsedAt  DateTime? @map("last_used_at")
+  expiresAt   DateTime? @map("expires_at")
+  createdById String   @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  createdBy User @relation(fields: [createdById], references: [id])
+
+  @@index([keyHash])
+  @@index([createdById])
+  @@map("api_keys")
+}
+
+model WebhookSubscription {
+  id         String   @id @default(cuid())
+  url        String
+  secret     String?
+  eventTypes String[] @map("event_types") // ["contact.created", "deal.updated", etc.]
+  isActive   Boolean  @default(true) @map("is_active")
+  lastPing   DateTime? @map("last_ping")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@index([isActive])
+  @@map("webhook_subscriptions")
+}
